@@ -333,6 +333,8 @@ impl RiscvChip {
                 | RiscvChip::CH32H41X
                 | RiscvChip::CH32M030
                 | RiscvChip::CH32X3X5
+                | RiscvChip::CH585
+                | RiscvChip::CH59X
         )
     }
 
@@ -354,12 +356,7 @@ impl RiscvChip {
     /// Device-specific post init logic
     pub fn do_post_init(&self, probe: &mut WchLink) -> Result<()> {
         match self {
-            RiscvChip::CH32V103 => {
-                // 81 0d 01 03
-                // 81 0d 01 10
-                let _ = probe.send_command(commands::RawCommand::<0x0d>(vec![0x03]))?;
-                // let _ = probe.send_command(commands::RawCommand::<0x0d>(vec![0x10]))?;
-            }
+            RiscvChip::CH32V103 => {}
             RiscvChip::CH32V30X | RiscvChip::CH8571 | RiscvChip::CH32V003 => {
                 // 81 0d 01 03
                 // let _ = probe.send_command(commands::RawCommand::<0x0d>(vec![0x03]))?;
