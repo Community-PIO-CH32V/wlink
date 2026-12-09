@@ -177,6 +177,46 @@ impl ProbeSession {
         Ok(())
     }
 
+    /// The split of the shared memory between code flash and SRAM, on the
+    /// chips that have one: mode 0 to 3, the sizes of each mode depend on the
+    /// chip (RM, "User option bytes", SRAM_CODE_MODE).
+    pub fn rom_ram_split(&mut self) -> Result<u8> {
+        if !self.chip_family.support_ram_rom_mode() {
+            return Err(Error::Custom(format!(
+                "{:?} has no code flash/SRAM split",
+                self.chip_family
+            )));
+        }
+        self.probe
+            .send_command(commands::control::GetChipRomRamSplit)
+    }
+
+    /// Set the code flash/SRAM split, as WCH-LinkUtility does: the probe
+    /// rewrites the user option bytes. It takes effect after the next reset.
+    pub fn set_rom_ram_split(&mut self, mode: u8) -> Result<()> {
+        if mode > 3 {
+            return Err(Error::Custom(format!(
+                "Invalid code flash/SRAM split mode {mode}, must be 0 to 3"
+            )));
+        }
+        let current = self.rom_ram_split()?;
+        if current == mode {
+            log::info!("Code flash/SRAM split is already mode {mode}");
+            return Ok(());
+        }
+        log::info!("Set code flash/SRAM split from mode {current} to mode {mode}");
+        self.probe
+            .send_command(commands::control::SetChipRomRamSplit(mode))?;
+        self.reattach_chip()?;
+        let now = self.rom_ram_split()?;
+        if now != mode {
+            return Err(Error::Custom(format!(
+                "Code flash/SRAM split is mode {now} after setting mode {mode}"
+            )));
+        }
+        Ok(())
+    }
+
     pub fn unprotect_flash(&mut self) -> Result<()> {
         // HACK: requires a fresh attach
         self.reattach_chip()?;

@@ -147,6 +147,14 @@ enum Commands {
     },
     /// Debug, check status
     Status {},
+    /// Show or set the code flash/SRAM split (CH32V20x, CH32V30x, CH32V317, CH32V4x7)
+    RomRamSplit {
+        /// New split mode, 0 to 3 (the sizes of each mode depend on the chip,
+        /// see SRAM_CODE_MODE in the reference manual). Without it, print the
+        /// current mode. A new mode takes effect after the next reset.
+        #[arg(value_parser = clap::value_parser!(u8).range(0..=3))]
+        mode: Option<u8>,
+    },
     /// Switch mode from RV to DAP or vice versa
     ModeSwitch {
         #[arg(long)]
@@ -199,6 +207,7 @@ impl Commands {
             | Self::ModeSwitch { .. }
             | Self::SetPower { .. }
             | Self::SdiPrint(_) => true,
+            Self::RomRamSplit { mode } => mode.is_some(),
             Self::Dump { .. } | Self::Regs {} | Self::Status {} | Self::List {} | Self::Dev {} => {
                 false
             }
@@ -494,6 +503,10 @@ fn run_command(sess: &mut ProbeSession, command: Commands, will_detach: &mut boo
                 sleep(Duration::from_millis(300));
             }
         }
+        Commands::RomRamSplit { mode } => match mode {
+            None => println!("{}", sess.rom_ram_split()?),
+            Some(mode) => sess.set_rom_ram_split(mode)?,
+        },
         Commands::Status {} => {
             sess.dump_info()?;
             sess.dump_core_csrs()?;
@@ -623,6 +636,7 @@ mod tests {
             vec!["wlink", "set-power", "enable3v3"],
             vec!["wlink", "mode-switch", "--rv"],
             vec!["wlink", "sdi-print", "enable"],
+            vec!["wlink", "rom-ram-split", "2"],
         ] {
             let cli = Cli::try_parse_from(args.clone()).unwrap();
             assert!(
@@ -648,6 +662,7 @@ mod tests {
             vec!["wlink", "dump", "0x08000000", "16"],
             vec!["wlink", "regs"],
             vec!["wlink", "dev"],
+            vec!["wlink", "rom-ram-split"],
         ] {
             let cli = Cli::try_parse_from(args.clone()).unwrap();
             assert!(
