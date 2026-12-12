@@ -101,9 +101,8 @@ impl std::fmt::Display for OptionBytes {
 impl RiscvChip {
     /// Chips whose flash controller and option bytes follow the layout above.
     /// From the reference manuals: CH32V003, CH32V00x, CH32V103, CH32V20x,
-    /// CH32V30x/V317, CH32V4x7, CH32H41x, CH32V205, CH32X035, CH32L103.
-    /// Without a manual, by their closest relative: CH641 (as the CH32V003),
-    /// CH643 and CH32X3x5 (as the CH32X035).
+    /// CH32V30x/V317, CH32V4x7, CH32H41x, CH32V205, CH32X035, CH32X3x5,
+    /// CH32L103, CH641, CH643.
     pub fn support_option_bytes(&self) -> bool {
         matches!(
             self,
@@ -133,7 +132,6 @@ impl RiscvChip {
                 | RiscvChip::CH32V205
                 | RiscvChip::CH32X035
                 | RiscvChip::CH643
-                | RiscvChip::CH32X3X5
         )
     }
 }
