@@ -155,6 +155,26 @@ enum Commands {
         #[arg(value_parser = clap::value_parser!(u8).range(0..=3))]
         mode: Option<u8>,
     },
+    /// Show or set the user option bytes (USER, DATA0, DATA1) through the debug
+    /// interface (CH32V003, CH32V00x, CH32V103, CH32V20x, CH32V30x, CH32V317,
+    /// CH32X035, CH32L103). Without values, print them and FLASH_OBR. New
+    /// values are written, then the chip is reset so that it loads them.
+    OptionBytes {
+        /// New USER byte (all of it: on the CH32V20x/V30x it includes the
+        /// code flash/SRAM split)
+        #[arg(long, value_parser = parse_number_u8)]
+        user: Option<u8>,
+        /// New DATA0 byte
+        #[arg(long, value_parser = parse_number_u8)]
+        data0: Option<u8>,
+        /// New DATA1 byte
+        #[arg(long, value_parser = parse_number_u8)]
+        data1: Option<u8>,
+        /// Do not reset the chip after writing (the values take effect at the
+        /// next reset)
+        #[arg(long)]
+        no_reset: bool,
+    },
     /// Switch mode from RV to DAP or vice versa
     ModeSwitch {
         #[arg(long)]
@@ -208,6 +228,9 @@ impl Commands {
             | Self::SetPower { .. }
             | Self::SdiPrint(_) => true,
             Self::RomRamSplit { mode } => mode.is_some(),
+            Self::OptionBytes {
+                user, data0, data1, ..
+            } => user.is_some() || data0.is_some() || data1.is_some(),
             Self::Dump { .. } | Self::Regs {} | Self::Status {} | Self::List {} | Self::Dev {} => {
                 false
             }
@@ -507,6 +530,32 @@ fn run_command(sess: &mut ProbeSession, command: Commands, will_detach: &mut boo
             None => println!("{}", sess.rom_ram_split()?),
             Some(mode) => sess.set_rom_ram_split(mode)?,
         },
+        Commands::OptionBytes {
+            user,
+            data0,
+            data1,
+            no_reset,
+        } => {
+            if user.is_none() && data0.is_none() && data1.is_none() {
+                let ob = sess.read_option_bytes()?;
+                let obr = sess.read_flash_obr()?;
+                println!("{ob}");
+                println!("FLASH_OBR 0x{obr:08x}");
+            } else {
+                match sess.write_option_bytes(user, data0, data1)? {
+                    None => log::info!("Option bytes are already set"),
+                    Some((old, new)) => {
+                        log::info!("Option bytes: {old}");
+                        log::info!("Written:      {new}");
+                        if !no_reset {
+                            // the chip loads the option bytes at reset
+                            let obr = sess.reload_option_bytes()?;
+                            log::info!("FLASH_OBR after reset: 0x{obr:08x}");
+                        }
+                    }
+                }
+            }
+        }
         Commands::Status {} => {
             sess.dump_info()?;
             sess.dump_core_csrs()?;
@@ -542,6 +591,11 @@ fn needs_explicit_probe(device: &Option<DeviceSelector>, command: &Option<Comman
         && command
             .as_ref()
             .is_some_and(Commands::requires_explicit_probe)
+}
+
+pub fn parse_number_u8(s: &str) -> std::result::Result<u8, String> {
+    let v = parse_number(s)?;
+    u8::try_from(v).map_err(|_| format!("{s} does not fit into a byte"))
 }
 
 pub fn parse_number(s: &str) -> std::result::Result<u32, String> {

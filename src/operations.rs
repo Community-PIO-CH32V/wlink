@@ -133,7 +133,7 @@ impl ProbeSession {
         Ok(())
     }
 
-    fn reattach_chip(&mut self) -> Result<()> {
+    pub(crate) fn reattach_chip(&mut self) -> Result<()> {
         log::debug!("Reattach chip");
         self.detach_chip()?;
         let _ = self.probe.send_command(commands::control::AttachChip)?;
