@@ -4,8 +4,11 @@
 //! The option bytes are 8 half-words at 0x1FFFF800: RDPR, USER, DATA0, DATA1,
 //! WRPR0..WRPR3, each a byte and its complement. Writing follows the
 //! reference manuals ("User option bytes" in the flash chapter): unlock the
-//! flash and the option bytes, erase them (OPTER), program the 8 bytes back
-//! (OPTPG, the hardware writes the complements). The chip loads them at the
+//! flash and the option bytes, erase them (OPTER), then program the 16 bytes
+//! back. Chips with standard programming write 8 half-words (OPTPG, the
+//! hardware writes the complements); the CH32V00x, CH32L103, CH32V205 and
+//! CH32X035 only take fast page programming for them (FTPG: 4 words with
+//! their complements through the page buffer). The chip loads them at the
 //! next reset.
 
 use crate::{error::Result, operations::ProbeSession, Error, RiscvChip};
@@ -16,6 +19,8 @@ const FLASH_KEYR: u32 = 0x4002_2004;
 const FLASH_OBKEYR: u32 = 0x4002_2008;
 const FLASH_STATR: u32 = 0x4002_200C;
 const FLASH_CTLR: u32 = 0x4002_2010;
+const FLASH_ADDR: u32 = 0x4002_2014;
+const FLASH_MODEKEYR: u32 = 0x4002_2024;
 pub const FLASH_OBR: u32 = 0x4002_201C;
 const FLASH_KEY1: u32 = 0x4567_0123;
 const FLASH_KEY2: u32 = 0xCDEF_89AB;
@@ -28,6 +33,10 @@ const CTLR_OPTER: u32 = 1 << 5;
 const CTLR_STRT: u32 = 1 << 6;
 const CTLR_LOCK: u32 = 1 << 7;
 const CTLR_OPTWRE: u32 = 1 << 9;
+const CTLR_FLOCK: u32 = 1 << 15;
+const CTLR_FTPG: u32 = 1 << 16;
+const CTLR_BUFLOAD: u32 = 1 << 18;
+const CTLR_BUFRST: u32 = 1 << 19;
 
 /// RDPR value of an unprotected chip
 pub const RDPR_UNPROTECTED: u8 = 0xA5;
@@ -52,6 +61,16 @@ impl OptionBytes {
             data1: b(3),
             wrpr: [b(4), b(5), b(6), b(7)],
         }
+    }
+
+    /// The 16 bytes as stored: each byte followed by its complement
+    fn stored(&self) -> [u8; 16] {
+        let mut out = [0u8; 16];
+        for (i, b) in self.bytes().iter().enumerate() {
+            out[2 * i] = *b;
+            out[2 * i + 1] = !*b;
+        }
+        out
     }
 
     fn bytes(&self) -> [u8; 8] {
@@ -80,7 +99,11 @@ impl std::fmt::Display for OptionBytes {
 }
 
 impl RiscvChip {
-    /// Chips whose flash controller and option bytes follow the layout above
+    /// Chips whose flash controller and option bytes follow the layout above.
+    /// From the reference manuals: CH32V003, CH32V00x, CH32V103, CH32V20x,
+    /// CH32V30x/V317, CH32V4x7, CH32H41x, CH32V205, CH32X035, CH32L103.
+    /// Without a manual, by their closest relative: CH641 (as the CH32V003),
+    /// CH643 and CH32X3x5 (as the CH32X035).
     pub fn support_option_bytes(&self) -> bool {
         matches!(
             self,
@@ -90,8 +113,27 @@ impl RiscvChip {
                 | RiscvChip::CH32V20X
                 | RiscvChip::CH32V30X
                 | RiscvChip::CH32V317
+                | RiscvChip::CH32V4X7
+                | RiscvChip::CH32H41X
+                | RiscvChip::CH32V205
                 | RiscvChip::CH32X035
                 | RiscvChip::CH32L103
+                | RiscvChip::CH641
+                | RiscvChip::CH643
+                | RiscvChip::CH32X3X5
+        )
+    }
+
+    /// Option bytes only take fast page programming (FTPG)
+    pub fn option_bytes_fast_page(&self) -> bool {
+        matches!(
+            self,
+            RiscvChip::CH32V00X
+                | RiscvChip::CH32L103
+                | RiscvChip::CH32V205
+                | RiscvChip::CH32X035
+                | RiscvChip::CH643
+                | RiscvChip::CH32X3X5
         )
     }
 }
@@ -203,7 +245,17 @@ impl ProbeSession {
         }
         self.write_mem32(FLASH_OBKEYR, FLASH_KEY1)?;
         self.write_mem32(FLASH_OBKEYR, FLASH_KEY2)?;
+        let fast = self.chip_family.option_bytes_fast_page();
+        if fast && self.read_mem32(FLASH_CTLR)? & CTLR_FLOCK != 0 {
+            self.write_mem32(FLASH_MODEKEYR, FLASH_KEY1)?;
+            self.write_mem32(FLASH_MODEKEYR, FLASH_KEY2)?;
+        }
         let ctlr = self.read_mem32(FLASH_CTLR)?;
+        if fast && ctlr & CTLR_FLOCK != 0 {
+            return Err(Error::Custom(format!(
+                "Could not unlock fast programming (FLASH_CTLR 0x{ctlr:08x})"
+            )));
+        }
         if ctlr & CTLR_LOCK != 0 || ctlr & CTLR_OPTWRE == 0 {
             return Err(Error::Custom(format!(
                 "Could not unlock the option bytes (FLASH_CTLR 0x{ctlr:08x})"
@@ -218,17 +270,42 @@ impl ProbeSession {
         self.wait_flash_idle()?;
         self.write_mem32(FLASH_STATR, STATR_EOP)?;
 
-        // program the 8 bytes, the hardware adds the complements
-        self.write_mem32(FLASH_CTLR, ctlr | CTLR_OPTPG)?;
-        for (i, b) in new.bytes().iter().enumerate() {
-            self.write_mem16(OPTION_BYTES_ADDR + 2 * i as u32, *b as u16)?;
+        if fast {
+            // fast page programming: the 16 bytes with their complements as 4
+            // words through the page buffer, the rest of the page stays erased
+            self.write_mem32(FLASH_CTLR, ctlr | CTLR_FTPG)?;
+            self.write_mem32(FLASH_CTLR, ctlr | CTLR_FTPG | CTLR_BUFRST)?;
+            self.wait_flash_idle()?;
+            self.write_mem32(FLASH_STATR, STATR_EOP)?;
+            let stored = new.stored();
+            for (i, w) in stored.chunks(4).enumerate() {
+                let word = u32::from_le_bytes([w[0], w[1], w[2], w[3]]);
+                self.write_mem32(OPTION_BYTES_ADDR + 4 * i as u32, word)?;
+                self.write_mem32(FLASH_CTLR, ctlr | CTLR_FTPG | CTLR_BUFLOAD)?;
+                self.wait_flash_idle()?;
+            }
+            self.write_mem32(FLASH_ADDR, OPTION_BYTES_ADDR)?;
+            self.write_mem32(FLASH_CTLR, ctlr | CTLR_FTPG | CTLR_STRT)?;
             let statr = self.wait_flash_idle()?;
             if statr & STATR_WRPRTERR != 0 {
                 return Err(Error::Custom(format!(
-                    "Writing option byte {i} failed (FLASH_STATR 0x{statr:08x})"
+                    "Writing the option bytes failed (FLASH_STATR 0x{statr:08x})"
                 )));
             }
             self.write_mem32(FLASH_STATR, STATR_EOP)?;
+        } else {
+            // program the 8 bytes, the hardware adds the complements
+            self.write_mem32(FLASH_CTLR, ctlr | CTLR_OPTPG)?;
+            for (i, b) in new.bytes().iter().enumerate() {
+                self.write_mem16(OPTION_BYTES_ADDR + 2 * i as u32, *b as u16)?;
+                let statr = self.wait_flash_idle()?;
+                if statr & STATR_WRPRTERR != 0 {
+                    return Err(Error::Custom(format!(
+                        "Writing option byte {i} failed (FLASH_STATR 0x{statr:08x})"
+                    )));
+                }
+                self.write_mem32(FLASH_STATR, STATR_EOP)?;
+            }
         }
         self.write_mem32(FLASH_CTLR, ctlr)?;
         self.write_mem32(FLASH_CTLR, ctlr | CTLR_LOCK)?;

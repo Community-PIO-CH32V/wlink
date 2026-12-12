@@ -156,8 +156,9 @@ enum Commands {
         mode: Option<u8>,
     },
     /// Show or set the user option bytes (USER, DATA0, DATA1) through the debug
-    /// interface (CH32V003, CH32V00x, CH32V103, CH32V20x, CH32V30x, CH32V317,
-    /// CH32X035, CH32L103). Without values, print them and FLASH_OBR. New
+    /// interface (CH32V003, CH32V00x, CH32V103, CH32V20x, CH32V205, CH32V30x,
+    /// CH32V317, CH32V4x7, CH32H41x, CH32X035, CH32X3x5, CH32L103, CH641, CH643).
+    /// Without values, print them and FLASH_OBR. New
     /// values are written, then the chip is reset so that it loads them.
     OptionBytes {
         /// New USER byte (all of it: on the CH32V20x/V30x it includes the
