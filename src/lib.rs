@@ -7,6 +7,7 @@ pub mod error;
 pub mod firmware;
 pub mod flash_op;
 pub mod operations;
+pub mod option_bytes;
 pub mod probe;
 pub mod regs;
 pub mod usb_device;

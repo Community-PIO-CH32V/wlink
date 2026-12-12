@@ -257,6 +257,47 @@ impl ProbeSession {
         Ok(())
     }
 
+    pub fn write_mem16(&mut self, addr: u32, data: u16) -> Result<()> {
+        self.probe.dmi_write(0x20, 0x00729023)?; // sh x7,0(x5)
+        self.probe.dmi_write(0x21, 0x00100073)?; // ebreak
+
+        self.probe.dmi_write(0x04, addr)?; // data0 <- address
+
+        self.clear_abstractcs_cmderr()?;
+        self.probe.dmi_write(0x17, 0x00231005)?; // x5 <- data0
+
+        let abstractcs: Abstractcs = self.probe.read_dmi_reg()?;
+        if abstractcs.busy() {
+            return Err(Error::AbstractCommandError(AbstractcsCmdErr::Busy));
+        }
+        if abstractcs.cmderr() != 0 {
+            AbstractcsCmdErr::try_from_cmderr(abstractcs.cmderr() as _)?;
+        }
+
+        self.probe.dmi_write(0x04, data as u32)?; // data0 <- data
+        self.clear_abstractcs_cmderr()?;
+
+        self.probe.dmi_write(0x17, 0x00271007)?; // x7 <- data0, then run the program buffer
+
+        // A store to the option bytes or flash stalls while the flash
+        // controller programs it, so wait for the program buffer to finish.
+        let mut abstractcs: Abstractcs = self.probe.read_dmi_reg()?;
+        for _ in 0..1000 {
+            if !abstractcs.busy() {
+                break;
+            }
+            thread::sleep(Duration::from_millis(1));
+            abstractcs = self.probe.read_dmi_reg()?;
+        }
+        if abstractcs.busy() {
+            return Err(Error::AbstractCommandError(AbstractcsCmdErr::Busy));
+        }
+        if abstractcs.cmderr() != 0 {
+            AbstractcsCmdErr::try_from_cmderr(abstractcs.cmderr() as _)?;
+        }
+        Ok(())
+    }
+
     pub fn write_mem8(&mut self, addr: u32, data: u8) -> Result<()> {
         self.probe.dmi_write(0x20, 0x00728023)?; // sb x7,0(x5)
         self.probe.dmi_write(0x21, 0x00100073)?; // ebreak
