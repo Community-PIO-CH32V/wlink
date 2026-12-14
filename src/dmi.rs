@@ -110,6 +110,33 @@ impl ProbeSession {
         Ok(())
     }
 
+    /// Reset the whole chip (ndmreset: core and peripherals) and keep the core
+    /// halted at the reset vector. Unlike a plain halt, this also stops what
+    /// the peripherals do on their own, e.g. the Ethernet DMA writing received
+    /// frames into SRAM, where the probe keeps the data it flashes.
+    pub fn reset_mcu_and_halt(&mut self) -> Result<()> {
+        // haltreq + ndmreset + dmactive, then release ndmreset with haltreq held
+        self.probe.dmi_write(0x10, 0x80000003)?;
+        thread::sleep(Duration::from_millis(10));
+        self.probe.dmi_write(0x10, 0x80000001)?;
+        let mut halted = false;
+        for _ in 0..100 {
+            let dmstatus = self.probe.read_dmi_reg::<Dmstatus>()?;
+            if dmstatus.allhalted() && dmstatus.anyhalted() {
+                halted = true;
+                break;
+            }
+            thread::sleep(Duration::from_millis(10));
+        }
+        // clear havereset and the halt request
+        self.probe.dmi_write(0x10, 0x10000001)?;
+        self.probe.dmi_write(0x10, 0x00000001)?;
+        if !halted {
+            log::warn!("Core did not halt after the reset");
+        }
+        Ok(())
+    }
+
     // SingleLineExitPauseMode
     pub fn ensure_mcu_resume(&mut self) -> Result<()> {
         self.clear_dmstatus_havereset()?;

@@ -432,6 +432,11 @@ fn run_command(sess: &mut ProbeSession, command: Commands, will_detach: &mut boo
         } => {
             sess.dump_info()?;
 
+            // Stop the running firmware and its peripherals first: an Ethernet
+            // DMA that keeps receiving while the core is only halted wrote
+            // network frames into the flash data the probe stages in SRAM.
+            sess.reset_mcu_and_halt()?;
+
             if erase {
                 log::info!("Erase Flash");
                 sess.erase_flash()?;
