@@ -9,8 +9,6 @@ on:
   release:
     types:
       - created
-  schedule: # Every day at the 2 P.M. (UTC) we run a scheduled nightly build
-    - cron: "0 14 * * *"
 
 env:
   CARGO_TERM_COLOR: always
